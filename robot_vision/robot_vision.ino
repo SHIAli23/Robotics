@@ -1,4 +1,4 @@
-// robot_vision.ino  (version 8 - motors + distance sensor + MPU-6050 gyro)
+// robot_vision.ino  (version 8.1 - motors + distance sensor + MPU-6050 gyro + watchdog)
 // The robot drives by commands from the Raspberry Pi (or the laptop) running vision_drive.py.
 //
 // JOBS ARE SPLIT:
@@ -19,6 +19,8 @@
 //                                   tilt in whole degrees (0 = flat like at start, 90 = on its side)
 //
 // SAFETY
+//   * WATCHDOG: if the Arduino ever freezes (sensor / power glitch), it restarts by itself within 4 s
+//     and says "RESTARTED BY WATCHDOG" (motors stop during the restart)
 //   * no command for 0.4 s (cable pulled, program closed) -> STOP
 //   * no wheel ever gets more than MAX_PWM
 //   * a loose sensor wire can never freeze the Arduino (I2C timeout) - that sensor is switched off and
@@ -67,6 +69,7 @@ const uint8_t IMU_ADDR = 0x68;  // GY-521 with AD0 not connected (or to GND). AD
 const bool HEADING_FLIP = false;    // if the heading counts the WRONG way (left turn = minus), set true
 // ---------------------------------------------------------------
 
+#include <avr/wdt.h>
 #if USE_DISTANCE || USE_IMU
 #include <Wire.h>
 #endif
@@ -322,13 +325,21 @@ void report() {
 #endif
 }
 
+// why did the Arduino (re)start? Optiboot (Uno bootloader) hands the reset flags over in register r2
+uint8_t resetCause __attribute__((section(".noinit")));
+void getResetCause(void) __attribute__((naked)) __attribute__((used)) __attribute__((section(".init0")));
+void getResetCause(void) { __asm__ __volatile__ ("sts %0, r2\n" : "=m" (resetCause) :); }
+
 void setup() {
   const uint8_t pins[] = {F_ENA, F_IN1, F_IN2, F_IN3, F_IN4, F_ENB,
                           B_ENA, B_IN1, B_IN2, B_IN3, B_IN4, B_ENB};
   for (uint8_t p : pins) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
   drive(0, 0);
   Serial.begin(115200);
-  Serial.println(F("STARTING robot_vision v8 (distance + gyro)"));
+  resetCause |= MCUSR; MCUSR = 0; wdt_disable();
+  Serial.println(F("STARTING robot_vision v8.1 (distance + gyro + watchdog)"));
+  if (resetCause & _BV(WDRF))  Serial.println(F("RESTARTED BY WATCHDOG - the Arduino had frozen (sensor wire / power?)"));
+  if (resetCause & _BV(BORF))  Serial.println(F("RESTARTED: POWER DIP (brown-out) - 5V too low"));
 #if USE_DISTANCE || USE_IMU
   Serial.println(F("checking sensors... (if it stops here: sensor wires, or set USE_DISTANCE / USE_IMU to 0)"));
   Serial.flush();
@@ -358,9 +369,11 @@ void setup() {
   }
 #endif
   Serial.println(F("READY"));
+  wdt_enable(WDTO_4S);                      // from now on: frozen for 4 s -> automatic restart
 }
 
 void loop() {
+  wdt_reset();                              // "still alive" for the watchdog
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') { if (len) handleLine(); }
