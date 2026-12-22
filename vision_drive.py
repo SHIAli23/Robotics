@@ -1234,6 +1234,53 @@ class Vote:
 # ======================================================================================
 # ROBOT LINK (USB serial to the Arduino)
 # ======================================================================================
+def open_arduino(port, timeout=0, write_timeout=None, check=True):
+    """Open the Arduino's USB port at 115200 baud.
+    Raspberry Pi (new OS): the speed sometimes does not reach the Arduino's USB chip and only garbage
+    arrives. So the speed is switched 9600 -> 115200 once (forces it to be sent again), stty sets it too,
+    and the first bytes are checked: garbage -> do it again."""
+    s = serial.Serial(port, 115200, timeout=timeout, write_timeout=write_timeout)
+    if not sys.platform.startswith("linux"):
+        return s
+
+    def force_speed():
+        try:
+            s.baudrate = 9600
+            time.sleep(0.05)
+            s.baudrate = 115200
+        except Exception:
+            pass
+        try:
+            import subprocess
+            subprocess.run(["stty", "-F", port, "115200"], timeout=3,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    force_speed()
+    if not check:
+        return s
+    for attempt in range(3):
+        got, t0 = b"", time.time()
+        while time.time() - t0 < 3.0 and len(got) < 80:
+            n = s.in_waiting
+            if n:
+                got += s.read(n)
+            time.sleep(0.02)
+        if len(got) < 20:
+            break                                   # quiet (old code / still starting): nothing to judge
+        good = sum(1 for b in got if 32 <= b < 127 or b in (10, 13))
+        if good >= 0.8 * len(got):
+            break                                   # readable -> speed is right
+        print("(Arduino link: wrong speed, fixing ...)")
+        force_speed()
+        try:
+            s.reset_input_buffer()
+        except Exception:
+            pass
+    return s
+
+
 def find_arduino_port(port_arg=None):
     """The Arduino's port: the one given (COM5, /dev/ttyUSB0), or found by itself ("auto" / nothing)."""
     if port_arg and str(port_arg).lower() != "auto":
@@ -1289,8 +1336,7 @@ class Robot:
             self.status = "Arduino NOT found - plug its USB cable in" + ("" if ON_PI else " or use --port COMx")
             return
         try:
-            self.ser = serial.Serial(port, 115200, timeout=0, write_timeout=0.2)
-            time.sleep(2.0)                     # Arduino restarts when the port opens
+            self.ser = open_arduino(port, timeout=0, write_timeout=0.2)   # also fixes the Pi's speed problem
             self.ser.reset_input_buffer()
             self.status = f"Arduino on {port}"
             self.guard_sent = None                  # tell the (restarted) Arduino the guard distance again

@@ -26,7 +26,7 @@ try:
     import serial
 except ImportError:
     sys.exit("pyserial missing - run the install (0_INSTALL_PI.sh on the Pi, 0_INSTALL.bat on the laptop)")
-from vision_drive import find_arduino_port
+from vision_drive import find_arduino_port, open_arduino
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", default="auto")
@@ -35,7 +35,7 @@ port = find_arduino_port(a.port)
 if port is None:
     sys.exit("!! Arduino not found - is its USB cable plugged in?")
 try:
-    ser = serial.Serial(port, 115200, timeout=0)
+    ser = open_arduino(port, timeout=0)
 except Exception as e:
     m = str(e)
     if "denied" in m.lower() or "busy" in m.lower():

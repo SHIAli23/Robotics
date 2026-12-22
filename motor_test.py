@@ -32,8 +32,10 @@ if a.port.lower() == "auto":
     if a.port is None:
         sys.exit("!! Arduino not found - plug its USB cable in.")
     print("Arduino found on", a.port)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vision_drive import open_arduino
 try:
-    ser = serial.Serial(a.port, 115200, timeout=0.05)
+    ser = open_arduino(a.port, timeout=0.05, check=False)
 except Exception as e:
     if "permission denied" in str(e).lower() and sys.platform.startswith("linux"):
         sys.exit(f"!! {a.port}: no permission. Run 0_INSTALL_PI.sh once, then restart the Pi.")

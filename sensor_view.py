@@ -29,8 +29,11 @@ if a.port.lower() == "auto":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from vision_drive import find_arduino_port
     a.port = find_arduino_port("auto") or sys.exit("!! Arduino not found - plug its USB cable in.")
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vision_drive import open_arduino
 try:
-    ser = serial.Serial(a.port, 115200, timeout=0)
+    ser = open_arduino(a.port, timeout=0, check=False)
 except Exception as e:
     if "denied" in str(e).lower():
         sys.exit(f"!! {a.port} is busy - close the Arduino IDE / Serial Monitor first.")
