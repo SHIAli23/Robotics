@@ -45,7 +45,8 @@ Every time you press **ESC**, or the robot stops with "end of road", the program
 | `!! The robot programs are not installed yet` | `bash ~/robot_final/0_INSTALL_PI.sh` (needs internet) |
 | `no permission` on /dev/ttyUSB0 | the install adds you to the "dialout" group – restart the Pi once (`sudo reboot`) |
 | `Arduino NOT found` | USB cable into the Pi; check with `ls /dev/ttyUSB* /dev/ttyACM*` |
-| `numpy.dtype size changed` / camera error after installing something | `source ~/robotenv/bin/activate` then `pip install "numpy<2"` |
+| `numpy.dtype size changed` / camera error after installing something | `source ~/robotenv/bin/activate` then `pip uninstall -y numpy` (the Pi's own numpy is used again) |
+| Install stops: `Connection interrupted` / `incomplete-download` | phone hotspot dropped: keep the phone unlocked + plugged in, run `bash 0_INSTALL_PI.sh` again (finished parts are skipped) |
 | Detector very slow ("det 1/s") | `bash SPEED_UP_MODEL.sh` (once per new best.pt), or `LITE=--lite` in SETTINGS.sh |
 | Window doesn't open / Qt error | start from the desktop (not over SSH); the .sh files set `QT_QPA_PLATFORM=xcb` |
 | Lightning bolt on the screen / Pi restarts while driving | too little power: regulator 5V wires short + thick, both 5V pins (2 + 4) and both GNDs used; no screen plugged into the Pi while driving |

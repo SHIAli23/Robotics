@@ -10,11 +10,17 @@ sudo apt install -y python3-opencv python3-serial python3-picamera2 python3-nump
 echo "=== 2/6  Python box for the robot (~/robotenv) ==="
 python3 -m venv --system-site-packages "$HOME/robotenv"
 source "$HOME/robotenv/bin/activate"
-echo "numpy<2" > "$HOME/robotenv/constraints.txt"     # the Pi's camera library (picamera2) needs numpy 1.x
+# keep the SAME numpy the Pi's camera library (picamera2) was built with - never let pip change it
+SYSNP=$(/usr/bin/python3 -c "import numpy; print(numpy.__version__)")
+echo "numpy==$SYSNP" > "$HOME/robotenv/constraints.txt"
 export PIP_CONSTRAINT="$HOME/robotenv/constraints.txt"
 pip install --upgrade pip
+RETRY=""
+pip install --help | grep -q -- "--resume-retries" && RETRY="--resume-retries 50"   # phone hotspot drops: keep resuming
 echo "=== 3/6  object detector (ultralytics) - the longest step ==="
-pip install ultralytics
+# CPU-only torch: ~5x smaller download than the normal one (the Pi has no graphics card for it anyway)
+pip install $RETRY torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install $RETRY ultralytics
 echo "=== 4/6  allow the Arduino's USB port ==="
 sudo usermod -aG dialout "$USER"
 chmod +x "$HERE"/*.sh || true
