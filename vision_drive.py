@@ -1234,50 +1234,108 @@ class Vote:
 # ======================================================================================
 # ROBOT LINK (USB serial to the Arduino)
 # ======================================================================================
+class LinuxSerial:
+    """Raspberry Pi / Linux: talk to the Arduino the same way as `stty` + `cat` (which works on the Pi),
+    without pyserial changing the port settings (on the new Pi OS that sometimes leaves the Arduino's
+    USB chip at the wrong speed -> only garbage arrives)."""
+
+    def __init__(self, port, timeout=0):
+        import fcntl, termios
+        self._fcntl, self._termios = fcntl, termios
+        self.port, self.timeout = port, timeout
+        self.fd = None
+        self.open()
+
+    def open(self):
+        import subprocess
+        subprocess.run(["stty", "-F", self.port, "115200", "cs8", "-cstopb", "-parenb", "raw", "-echo",
+                        "-crtscts", "clocal", "cread"], timeout=5, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+
+    def fileno(self):
+        return self.fd
+
+    @property
+    def in_waiting(self):
+        import struct
+        buf = self._fcntl.ioctl(self.fd, self._termios.TIOCINQ, struct.pack("I", 0))
+        return struct.unpack("I", buf)[0]
+
+    def read(self, n=1):
+        if n <= 0:
+            if not self.timeout:
+                return b""
+            n = 1
+        if self.timeout:
+            import select
+            r, _, _ = select.select([self.fd], [], [], self.timeout)
+            if not r:
+                return b""
+        try:
+            return os.read(self.fd, n)
+        except BlockingIOError:
+            return b""
+
+    def write(self, data):
+        try:
+            return os.write(self.fd, data)
+        except BlockingIOError:
+            return 0
+
+    def flush(self):
+        try:
+            self._termios.tcdrain(self.fd)
+        except Exception:
+            pass
+
+    def reset_input_buffer(self):
+        self._termios.tcflush(self.fd, self._termios.TCIFLUSH)
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except Exception:
+                pass
+            self.fd = None
+
+    def reopen(self):
+        self.close()
+        time.sleep(0.2)
+        self.open()
+
+
 def open_arduino(port, timeout=0, write_timeout=None, check=True):
-    """Open the Arduino's USB port at 115200 baud.
-    Raspberry Pi (new OS): the speed sometimes does not reach the Arduino's USB chip and only garbage
-    arrives. So the speed is switched 9600 -> 115200 once (forces it to be sent again), stty sets it too,
-    and the first bytes are checked: garbage -> do it again."""
-    s = serial.Serial(port, 115200, timeout=timeout, write_timeout=write_timeout)
+    """Open the Arduino's USB port at 115200 baud. Windows: pyserial. Pi / Linux: LinuxSerial (stty way).
+    The first bytes are checked: garbage (wrong speed) -> open again."""
     if not sys.platform.startswith("linux"):
-        return s
-
-    def force_speed():
-        try:
-            s.baudrate = 9600
-            time.sleep(0.05)
-            s.baudrate = 115200
-        except Exception:
-            pass
-        try:
-            import subprocess
-            subprocess.run(["stty", "-F", port, "115200"], timeout=3,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
-
-    force_speed()
+        return serial.Serial(port, 115200, timeout=timeout, write_timeout=write_timeout)
+    try:
+        s = LinuxSerial(port, timeout)
+    except Exception as e:
+        msg = str(getattr(e, "stderr", b"") or e)
+        if "Permission" in msg or "denied" in msg.lower():
+            raise PermissionError(f"Permission denied: {port}")
+        if "busy" in msg.lower():
+            raise OSError(f"{port} is busy")
+        raise
     if not check:
         return s
     for attempt in range(3):
         got, t0 = b"", time.time()
-        while time.time() - t0 < 3.0 and len(got) < 80:
+        while time.time() - t0 < 3.5 and len(got) < 80:
             n = s.in_waiting
             if n:
                 got += s.read(n)
             time.sleep(0.02)
         if len(got) < 20:
-            break                                   # quiet (old code / still starting): nothing to judge
+            break                                   # quiet (still starting / old code): nothing to judge
         good = sum(1 for b in got if 32 <= b < 127 or b in (10, 13))
         if good >= 0.8 * len(got):
             break                                   # readable -> speed is right
-        print("(Arduino link: wrong speed, fixing ...)")
-        force_speed()
-        try:
-            s.reset_input_buffer()
-        except Exception:
-            pass
+        print("(Arduino link: wrong speed, opening again ...)")
+        s.reopen()
     return s
 
 
