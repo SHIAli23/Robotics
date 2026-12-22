@@ -1,0 +1,150 @@
+{
+  "config_version": 13,
+  "base_speed": 105,
+  "slow_speed": 95,
+  "min_speed": 85,
+  "max_speed": 140,
+  "manual_turn": 150,
+  "turn_gain": 95,
+  "kp": 1.0,
+  "kd": 0.15,
+  "k_heading": 0.6,
+  "curve_slowdown": 0.6,
+  "accel": 300,
+  "stop_sign_wait": 3.0,
+  "stop_sign_ignore": 6.0,
+  "lane_lost_stop": 1.0,
+  "width": 1280,
+  "height": 720,
+  "proc_width": 640,
+  "auto_wb": true,
+  "auto_exposure": true,
+  "exposure": -6,
+  "light_zone": 0.55,
+  "lamp_min_v": 190,
+  "lamp_core_v": 235,
+  "lamp_contrast": 60,
+  "lamp_hot_frac": 0.35,
+  "lamp_min_area": 20,
+  "lamp_max_area_frac": 0.03,
+  "lamp_min_circ": 0.45,
+  "color_min_s": 70,
+  "need_glow": true,
+  "need_housing": true,
+  "housing_max_v": 95,
+  "hue": {
+    "red": [
+      [
+        0,
+        10
+      ],
+      [
+        165,
+        179
+      ]
+    ],
+    "yellow": [
+      [
+        14,
+        36
+      ]
+    ],
+    "green": [
+      [
+        40,
+        100
+      ]
+    ]
+  },
+  "light_mode": "paper",
+  "paper_min_s": 55,
+  "paper_min_v": 75,
+  "paper_min_area": 250,
+  "paper_max_frac": 0.3,
+  "paper_min_circ": 0.8,
+  "paper_bg_max_s": 60,
+  "paper_bg_min_v": 95,
+  "paper_bg_frac": 0.6,
+  "light_window": 8,
+  "light_votes": 4,
+  "light_keep_votes": 2,
+  "lane_top": 0.55,
+  "white_min_v": 150,
+  "white_delta": 45,
+  "white_max_s": 80,
+  "black_max_v": 90,
+  "black_delta": 45,
+  "tape_hsv": [
+    [
+      91,
+      169,
+      89
+    ],
+    [
+      115,
+      255,
+      255
+    ]
+  ],
+  "lane_rows": 8,
+  "track_top": 0.35,
+  "track_bands": 12,
+  "blue_hsv": [
+    [
+      91,
+      169,
+      89
+    ],
+    [
+      115,
+      255,
+      255
+    ]
+  ],
+  "road_max_v": 140,
+  "road_rel_v": 0.6,
+  "track_follow": "white",
+  "track_lane_mm": 100,
+  "white_rel_v": 0.8,
+  "track_frame_jump": 0.22,
+  "track_keep_frames": 8,
+  "blackbox_s": 10,
+  "stall_diff": 1.2,
+  "stall_s": 0.6,
+  "boost_s": 0.5,
+  "boost_pwm": 50,
+  "road_max_w_mm": 300,
+  "track_jump": 0.16,
+  "track_aim_band": 6,
+  "cam_tilt_deg": 33.3,
+  "auto_tilt": true,
+  "cam_height_mm": 100,
+  "cam_ahead_mm": 80,
+  "cam_hfov_deg": 60,
+  "wheel_base_mm": 206,
+  "track_lc_mm": 180,
+  "track_k_curv": 1.0,
+  "track_exit_gain": 0.004,
+  "track_blue_over_single": false,
+  "track_exit_min_steer": 0.0,
+  "track_steer_max": 1.6,
+  "track_fit_mm": 350,
+  "track_light_y": 0.55,
+  "track_min_conf": 0.2,
+  "search_s": 1.0,
+  "search_turn": 125,
+  "track_gap_s": 0.4,
+  "track_hold_turn": 0.0,
+  "tape_min_px": 3,
+  "tape_max_frac": 0.15,
+  "yolo_conf": 0.55,
+  "yolo_size": 640,
+  "person_min_h": 0.12,
+  "figure_min_h": 0.09,
+  "path_width": 0.6,
+  "obj_window": 4,
+  "obj_votes": 2,
+  "det_max_rate": 12,
+  "model_light_conf": 0.45,
+  "model_light_colour": 0.15
+}

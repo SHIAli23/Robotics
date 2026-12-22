@@ -1,9 +1,0 @@
-path: C:\Users\Mariela\Downloads\robot_vision_pack_v4\robot_vision_pack_v4\train_data
-train: images/train
-val: images/val
-names:
-  0: dog
-  1: red_light
-  2: yellow_light
-  3: green_light
-  4: stop
