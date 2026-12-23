@@ -1,4 +1,4 @@
-// robot_vision.ino  (version 8.1 - motors + distance sensor + MPU-6050 gyro + watchdog)
+// robot_vision.ino  (version 8.2 - motors + distance sensor + MPU-6050 gyro + watchdog)
 // The robot drives by commands from the Raspberry Pi (or the laptop) running vision_drive.py.
 //
 // JOBS ARE SPLIT:
@@ -143,6 +143,8 @@ void sensorUpdate() {
   static uint8_t hi = 0, nearCnt = 0, farCnt = 0;
   static int lastValid = -1;
 
+  static bool firstCall = true;
+  if (firstCall) { firstCall = false; lastData = millis(); lastTry = millis(); }   // v8.2: no false "LOST" right after start
   if (!tofOk) {                                         // (re)connect: only while STANDING, max every 3 s
     if (standing() && millis() - lastTry > 3000) {
       lastTry = millis();
@@ -337,7 +339,7 @@ void setup() {
   drive(0, 0);
   Serial.begin(115200);
   resetCause |= MCUSR; MCUSR = 0; wdt_disable();
-  Serial.println(F("STARTING robot_vision v8.1 (distance + gyro + watchdog)"));
+  Serial.println(F("STARTING robot_vision v8.2 (distance + gyro + watchdog)"));
   if (resetCause & _BV(WDRF))  Serial.println(F("RESTARTED BY WATCHDOG - the Arduino had frozen (sensor wire / power?)"));
   if (resetCause & _BV(BORF))  Serial.println(F("RESTARTED: POWER DIP (brown-out) - 5V too low"));
 #if USE_DISTANCE || USE_IMU

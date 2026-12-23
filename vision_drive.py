@@ -149,6 +149,11 @@ DEFAULTS = {
     "blue_hsv": [[92, 60, 40], [132, 255, 255]],   # blue centre line (key 4 in --calibrate sets it)
     "road_max_v": 140,          # black road: darker than this ...
     "road_rel_v": 0.6,          # ... and darker than 60 % of the mat's brightness (glare on the road still counts)
+    "track_style": "white_road",  # white_road = NEW mat: white road between two BLACK lines (Dec 2026)
+                                  # black_road = old mat: black road, white edge lines, blue centre line
+    "line_max_mm": 45,          # white_road: a black edge line is at most this wide on the floor
+    "line_rel_v": 0.60,         # white_road: black line = darker than 60 % of the mat's brightness
+    "road_mm_white": 260,       # white_road: distance between the two black lines (first guess - learned while driving)
     "track_follow": "white",    # white = middle between the two WHITE lane lines (teacher's rule); blue = the blue centre line
     "track_lane_mm": 100,       # distance between the two white lines on the floor (first guess - learned while driving)
     "white_rel_v": 0.80,
@@ -861,6 +866,9 @@ class TrackFinder:
         self.tilt_est = None                                      # camera tilt measured from the white lines
         self.n_est, self.base_tilt = 0, float(cfg["cam_tilt_deg"])
         self.k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self.white_road = cfg.get("track_style", "black_road") == "white_road"
+        self.line_max = cfg["line_max_mm"] if self.white_road else cfg["white_max_mm"]
+        self.gap0 = cfg["road_mm_white"] if self.white_road else cfg["track_lane_mm"]
 
     def to_floor(self, u, v, W, H):
         """Picture point -> floor position (forward, left) in mm from the middle of the robot."""
@@ -922,7 +930,7 @@ class TrackFinder:
             _, La = self.to_floor(ab[:, 0], np.full(len(ab), float(v_img)), W, H)
             _, Lb = self.to_floor(ab[:, 1], np.full(len(ab), float(v_img)), W, H)
             wmm = np.abs(La - Lb)
-            merged = [m for m, w_ in zip(merged, wmm) if np.isfinite(w_) and w_ <= c["white_max_mm"]]
+            merged = [m for m, w_ in zip(merged, wmm) if np.isfinite(w_) and w_ <= self.line_max]
         for a, b in merged:
             if not 2 <= b - a <= 0.10 * W:
                 continue
@@ -931,6 +939,8 @@ class TrackFinder:
                 xs.append((a + b) / 2.0)
         if not xs:
             return None, None
+        if self.white_road and len(xs) >= 4:
+            return None, "zebra"                                  # zebra crossing: many short bars - skip this slice
         xs = np.array(xs)
         def on_road(xm):                                          # the middle of OUR lane is black road (or the
             if onroad is None:                                    # blue line) - never white mat
@@ -938,8 +948,9 @@ class TrackFinder:
             i0, i1 = int(max(0, xm - 0.01 * W)), int(min(W, xm + 0.01 * W + 1))
             return i1 > i0 and onroad[i0:i1].mean() > 0.5
         _, L = self.to_floor(xs, np.full(len(xs), float(v_img)), W, H)
-        gap = self.lane_gap if self.lane_gap else c["track_lane_mm"]
-        best = None
+        gap = self.lane_gap if self.lane_gap else self.gap0
+        best, best_score = None, None
+        lined = self.white_road
         for i in range(len(xs)):                                   # pairs of lines = the lane
             for j in range(i + 1, len(xs)):
                 sep = abs(L[i] - L[j])
@@ -952,8 +963,13 @@ class TrackFinder:
                         continue
                     if not on_road(xm):
                         continue
-                    if abs(xm - guess) <= tol and (best is None or abs(xm - guess) < abs(best[0] - guess)):
-                        best = (xm, sep, xs[i], xs[j])
+                    if abs(xm - guess) > tol:
+                        continue
+                    # black-line mat: the road and the mat between two roads look the same (white), so the
+                    # pair whose width fits the learned road width best wins (and the one nearest the guess)
+                    score = abs(xm - guess) / max(tol, 1.0) + (abs(sep - gap) / gap if lined else 0.0)
+                    if best is None or score < best_score:
+                        best, best_score = (xm, sep, xs[i], xs[j]), score
         if best is not None:
             self.lane_gap = 0.8 * gap + 0.2 * best[1]              # learn the real lane width
             self.marks += [(best[2], v_img), (best[3], v_img)]
@@ -999,6 +1015,18 @@ class TrackFinder:
         # white line is never taken for the road)
         road_w = cv2.morphologyEx(road, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (max(9, W // 40), 1)))
         self.mask = np.maximum(blue, road // 2)                   # debug view: blue line white, road grey
+        if self.white_road:
+            # NEW mat: the "lines" are the thin BLACK stripes, the road between them is white mat like
+            # everything around it. Same method as before with the colours swapped: a line must have
+            # bright mat on both sides; there is no blue line and no dark road to fall back on.
+            matm = ((v > mat_v * 0.72) & (s < 90)).astype(np.uint8) * 255
+            white = ((v < min(150, mat_v * c["line_rel_v"])) & (s < 140)).astype(np.uint8) * 255
+            white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            dark = matm                                           # "both sides of a line" = white mat
+            blue = np.zeros_like(white)
+            road = np.zeros_like(white)                           # no road-area fallback on this mat
+            road_w = road
+            self.mask = white
         rh = roi.shape[0]
         n = c["track_bands"]
         bh = max(2, rh // n)
@@ -1017,11 +1045,14 @@ class TrackFinder:
             x, kind = None, None
             bcols = (blue[ya:yb] > 0).mean(0) > 0.3
             dcols = (dark[ya:yb] > 0).mean(0) > 0.4
-            single = None
+            single, zebra = None, False
             bcent = [(a + b) / 2.0 for a, b in self.runs(bcols) if 2 <= b - a <= 0.25 * W]
             if c["track_follow"] == "white":
                 x, kind = self.white_centre(white, dcols, ya, yb, yc + y0, W, H, guess, tol, bcent,
+                                            None if self.white_road else
                                             dcols | bcols | ((road[ya:yb] > 0).mean(0) > 0.4))
+                if kind == "zebra":
+                    zebra, x, kind = True, None, None
                 if kind == "white1" and c["track_blue_over_single"]:   # one line only = an estimate; the blue
                     single, x, kind = x, None, None               # centre line (if there is one) can be more exact
             cand = []
@@ -1056,9 +1087,13 @@ class TrackFinder:
                             exit_side = -1                        # road runs out of the picture on the left
                         elif b >= W - 1 and a > W * 0.4:
                             exit_side = 1
+            if x is None and zebra:
+                continue                                          # over the zebra crossing: look further up
             if x is None:
                 misses += 1
-                if misses > 2:
+                # white road: right under the camera the road can be WIDER than the picture (both black
+                # lines outside it) -> keep looking further up until the lines come into view
+                if misses > 2 and (pts or not self.white_road or i > n * 0.6):
                     break
                 continue
             misses = 0
@@ -1249,9 +1284,16 @@ class LinuxSerial:
     def open(self):
         import subprocess
         subprocess.run(["stty", "-F", self.port, "115200", "cs8", "-cstopb", "-parenb", "raw", "-echo",
-                        "-crtscts", "clocal", "cread"], timeout=5, check=True,
+                        "-crtscts", "clocal", "cread", "-hupcl"], timeout=5, check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        # Switch DTR/RTS OFF straight away: on the Uno, DTR is wired to RESET. On this clone board the
+        # reset circuit is faulty, so DTR left on can keep the Arduino in reset -> garbage, then silence.
+        try:
+            import struct
+            self._fcntl.ioctl(self.fd, self._termios.TIOCMBIC, struct.pack("I", 0x002 | 0x004))  # DTR | RTS
+        except Exception:
+            pass
 
     def fileno(self):
         return self.fd
@@ -1873,12 +1915,16 @@ def main():
     ap.add_argument("--lite", action="store_true",
                     help="lighter for slow laptops: 640x480 camera, smaller detector, 8 checks/s")
     ap.add_argument("--no-pi-tune", action="store_true", help="Pi: do NOT switch to the lighter Pi settings")
+    ap.add_argument("--track-style", choices=["white_road", "black_road"], default=None,
+                    help="--tape track: white_road = new mat (white road, black lines), black_road = old mat")
     ap.add_argument("--headless", action="store_true",
                     help="no video window (robot without a screen). Keys come from the terminal: g / s / q + Enter")
     ap.add_argument("--go-after", type=float, default=0,
                     help="start driving by itself this many seconds after everything is ready (robot without a screen)")
     a = ap.parse_args()
     cfg = load_config()
+    if a.track_style:
+        cfg["track_style"] = a.track_style
     apply_camera_and_pi(cfg, a)
     if a.lights:
         cfg["light_mode"] = a.lights
@@ -1924,8 +1970,10 @@ def main():
     det = Detector(a.model, cfg, cam)
     if a.tape == "track":
         cfg["light_zone"] = min(cfg["light_zone"], cfg["track_light_y"])   # colour lights: upper part only
-        print("TRACK mode: following the black road / blue centre line. Camera must look DOWN about "
-              f"{cfg['cam_tilt_deg']} deg (cam_tilt_deg), lens {cfg['cam_height_mm']} mm above the floor.")
+        mat = ("NEW mat: middle between the two BLACK lines" if cfg.get("track_style") == "white_road"
+               else "OLD mat: black road / white lines / blue centre line")
+        print(f"TRACK mode ({mat}). Camera looks DOWN about {cfg['cam_tilt_deg']:.0f} deg, "
+              f"lens {cfg['cam_height_mm']} mm above the floor, view {cfg['cam_hfov_deg']:.0f} deg wide.")
     lights, brain = LightFinder(cfg), Brain(cfg, a.tape)
     lanes = TrackFinder(cfg) if a.tape == "track" else LaneFinder(cfg, a.tape, a.follow)
     print(f"[3/3] Connecting to the Arduino ... ({time.time() - t_start:.0f} s)")
