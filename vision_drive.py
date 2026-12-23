@@ -1274,24 +1274,33 @@ class LinuxSerial:
     without pyserial changing the port settings (on the new Pi OS that sometimes leaves the Arduino's
     USB chip at the wrong speed -> only garbage arrives)."""
 
-    def __init__(self, port, timeout=0):
+    def __init__(self, port, timeout=0, dtr=True):
         import fcntl, termios
         self._fcntl, self._termios = fcntl, termios
         self.port, self.timeout = port, timeout
+        self.dtr = dtr                       # True = like the laptop and like `cat` (both are known to work)
         self.fd = None
         self.open()
 
     def open(self):
+        import struct
         import subprocess
-        subprocess.run(["stty", "-F", self.port, "115200", "cs8", "-cstopb", "-parenb", "raw", "-echo",
-                        "-crtscts", "clocal", "cread", "-hupcl"], timeout=5, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        full = ["115200", "cs8", "-cstopb", "-parenb", "raw", "-echo", "-crtscts", "clocal", "cread", "-hupcl"]
+        for args in (full, ["115200", "raw", "-echo"]):     # second try: only what is really needed
+            res = subprocess.run(["stty", "-F", self.port] + args, timeout=5,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if res.returncode == 0:
+                break
+        else:
+            raise OSError(res.stderr.decode(errors="replace").strip() or f"cannot open {self.port}")
         self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-        # Switch DTR/RTS OFF straight away: on the Uno, DTR is wired to RESET. On this clone board the
-        # reset circuit is faulty, so DTR left on can keep the Arduino in reset -> garbage, then silence.
+        try:                                                 # no second program may open the port while we use it
+            self._fcntl.ioctl(self.fd, self._termios.TIOCEXCL)
+        except Exception:
+            pass
         try:
-            import struct
-            self._fcntl.ioctl(self.fd, self._termios.TIOCMBIC, struct.pack("I", 0x002 | 0x004))  # DTR | RTS
+            how = self._termios.TIOCMBIS if self.dtr else self._termios.TIOCMBIC
+            self._fcntl.ioctl(self.fd, how, struct.pack("I", 0x002 | 0x004))      # DTR | RTS
         except Exception:
             pass
 
@@ -1342,19 +1351,21 @@ class LinuxSerial:
                 pass
             self.fd = None
 
-    def reopen(self):
+    def reopen(self, dtr=None):
         self.close()
+        if dtr is not None:
+            self.dtr = dtr
         time.sleep(0.2)
         self.open()
 
 
-def open_arduino(port, timeout=0, write_timeout=None, check=True):
+def open_arduino(port, timeout=0, write_timeout=None, check=True, dtr=True):
     """Open the Arduino's USB port at 115200 baud. Windows: pyserial. Pi / Linux: LinuxSerial (stty way).
     The first bytes are checked: garbage (wrong speed) -> open again."""
     if not sys.platform.startswith("linux"):
         return serial.Serial(port, 115200, timeout=timeout, write_timeout=write_timeout)
     try:
-        s = LinuxSerial(port, timeout)
+        s = LinuxSerial(port, timeout, dtr)
     except Exception as e:
         msg = str(getattr(e, "stderr", b"") or e)
         if "Permission" in msg or "denied" in msg.lower():
@@ -1405,6 +1416,7 @@ class Robot:
         self.gyro, self.gyro_t = None, 0.0              # MPU-6050: heading / turning speed / tilt
         self.guard, self.guard_mm, self.guard_sent = False, 80, None
         self.connecting = False
+        self.rx_t, self.got_data, self.silent_count, self.dtr = 0.0, False, 0, True    # "Arduino went quiet" check
         self.status = "dry run (no Arduino)" if dry else "connecting..."
         if not dry and serial is None:
             sys.exit("pyserial missing:  py -3.12 -m pip install pyserial")
@@ -1436,8 +1448,10 @@ class Robot:
             self.status = "Arduino NOT found - plug its USB cable in" + ("" if ON_PI else " or use --port COMx")
             return
         try:
-            self.ser = open_arduino(port, timeout=0, write_timeout=0.2)   # also fixes the Pi's speed problem
-            self.ser.reset_input_buffer()
+            ser = open_arduino(port, timeout=0, write_timeout=0.2, dtr=self.dtr)   # also fixes the Pi's speed problem
+            ser.reset_input_buffer()
+            self.rx, self.rx_t, self.got_data = b"", time.time(), False
+            self.ser = ser                          # last: from now on send() uses it
             self.status = f"Arduino on {port}"
             self.guard_sent = None                  # tell the (restarted) Arduino the guard distance again
             print(self.status)
@@ -1454,6 +1468,26 @@ class Robot:
                 self.status = f"cannot open {port}: {msg[:60]}"
             print(self.status)
 
+    def check_silence(self, now):
+        """The Arduino reports 10x per second. Nothing at all for 2 s (6 s while it starts) although the USB
+        port is still open = the link hangs -> close it and connect again (trying DTR on / off in turn)."""
+        limit = 2.0 if self.got_data else 6.0
+        if now - self.rx_t < limit:
+            return False
+        self.silent_count += 1
+        self.dtr = not self.dtr
+        self.status = f"Arduino went QUIET ({self.silent_count}x) - connecting again"
+        print(time.strftime("%H:%M:%S"), self.status)
+        if self.silent_count == 1 and sys.platform.startswith("linux"):
+            print("   -> happens again and again? run  bash PI_LINK_TEST.sh  and send link_report.txt")
+        ser, self.ser = self.ser, None
+        try:
+            ser.close()
+        except Exception:
+            pass
+        self.connect_background()
+        return True
+
     def send(self, l, r, force=False):
         if self.dry:
             return
@@ -1467,6 +1501,7 @@ class Robot:
         try:
             self.ser.write(f"M {int(l)} {int(r)}\n".encode())
             if self.ser.in_waiting:
+                self.rx_t, self.got_data = now, True
                 self.rx = (self.rx + self.ser.read(self.ser.in_waiting))[-512:]
                 *lines, self.rx = self.rx.split(b"\n")
                 for ln in lines:                       # "D 312 0" = 312 mm, crash guard not braking
@@ -1487,6 +1522,8 @@ class Robot:
                     elif ln.strip():
                         print("Arduino says:", ln.strip().decode(errors="replace"))
             self.last_send = now
+            if self.check_silence(now):
+                return
         except Exception as e:
             print("USB link lost:", e)
             print("   -> the Arduino stopped answering. Usual causes: USB cable loose, or bare wires touching")

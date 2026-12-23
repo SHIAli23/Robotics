@@ -50,7 +50,7 @@ msgs = []
 done = {"distance": False, "left": False, "tilt": False}
 version = None
 rx = b""
-t_open = time.time()
+t_open = rx_t = time.time()
 last_s = 0.0
 while True:
     if time.time() - last_s > 0.1:                      # keep the wheels stopped
@@ -59,7 +59,21 @@ while True:
         except Exception:
             pass
         last_s = time.time()
-    rx = (rx + ser.read(ser.in_waiting or 0))[-4096:]
+    try:
+        new = ser.read(ser.in_waiting or 0)
+    except Exception as e:
+        sys.exit(f"!! USB link lost: {e}\n   The Arduino disappeared from USB: cable / USB port / short circuit.")
+    if new:
+        rx_t = time.time()
+    elif time.time() - rx_t > 6 and hasattr(ser, "reopen"):      # Pi: port open but nothing arrives -> open again
+        msgs = (msgs + [(time.strftime("%H:%M:%S"), "Arduino went QUIET - opening the port again")])[-6:]
+        print(*msgs[-1])
+        try:
+            ser.reopen(dtr=not ser.dtr)
+        except Exception as e:
+            sys.exit(f"!! cannot open {port} again: {e}")
+        rx_t = time.time()
+    rx = (rx + new)[-4096:]
     *lines, rx = rx.split(b"\n")
     for ln in lines:
         t = ln.decode(errors="replace").strip()

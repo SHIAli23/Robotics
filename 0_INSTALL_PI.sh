@@ -24,6 +24,7 @@ pip install $RETRY ultralytics
 echo "=== 4/6  allow the Arduino's USB port ==="
 sudo usermod -aG dialout "$USER"
 chmod +x "$HERE"/*.sh || true
+bash "$HERE/FIX_PI_USB.sh" --no-pause || true
 echo "=== 5/6  make the detector fast (NCNN copy of best.pt) ==="
 set +e
 bash "$HERE/SPEED_UP_MODEL.sh" --no-pause
